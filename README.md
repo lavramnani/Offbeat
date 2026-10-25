@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="watermarked_img_16326576900014688512.jpg" alt="Offbeat Logo" width="500">
+  <img src="watermarked_img_16326576900014688512.jpg" alt="Offbeat Logo" width="500" />
 
   # Offbeat: Multi-Label ECG Diagnosis with a CNN–Transformer
   
@@ -14,10 +14,10 @@
 **Offbeat** is a multi-label sequence classifier designed to map a 12-lead Electrocardiogram (ECG) to five diagnostic superclasses. By combining the local feature extraction capabilities of a 1D-CNN with the global context awareness of a Transformer encoder, this project aims to provide accurate, multi-label cardiac diagnostics.
 
 ### 👥 Team Members
-- **Sahaj** ([@malavias](https://github.com/malavias)) - Data Pipeline & Augmentation
-- **Alex** ([@voidocal](https://github.com/voidocal)) - Evaluation & Metrics
-- **Lav** ([@ramnanil](https://github.com/lavramnani)) - Model Architecture & Training 
-- **Esha** ([@pakalap1](https://github.com/pakalap1)) - Experiments, Ablations, & Ethics
+- **Sahaj** (GitHub: [@sahaj](https://github.com/sahajmalavia) - Data Pipeline & Augmentation
+- **Alex** (GitHub: [@alexvoidoc](https://github.com/alexvoidoc)) - Evaluation & Metrics
+- **Lav** (GitHub: [@lavramnani](https://github.com/lavramnani)) - Model Architecture & Training 
+- **Esha** (GitHub: [@esha](https://github.com/rainyalgorithms)) ) - Experiments, Ablations, & Ethics
 
 ---
 
