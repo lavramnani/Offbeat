@@ -1,0 +1,258 @@
+\documentclass{article}
+
+\PassOptionsToPackage{numbers, compress}{natbib}
+\usepackage[final]{neurips_2026}
+% With only [final], neurips_2026.sty never defines \@trackname, which is an error
+% when the footer notice is printed. An empty track name keeps the proposal's look.
+\makeatletter\providecommand{\@trackname}{}\makeatother
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{array}          % ragged-right table columns
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{amsmath}        % equations
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+\usepackage{graphicx}       % figures
+\usepackage{tikz}           % architecture figure
+\usetikzlibrary{arrows.meta, fit}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+% Figures are read from the repository's figures/ folder (or a local figures/
+% folder, e.g. when only report/ is uploaded to Overleaf).
+\graphicspath{{../figures/}{figures/}{./}}
+
+% Result tables and numbers are written to generated.tex by
+% `python -m offbeat.aggregate`.
+\InputIfFileExists{generated.tex}{}{}
+\newcommand{\pending}[1]{{\color{red}[Pending: #1]}}
+\newcommand{\genfigure}[2]{\IfFileExists{../figures/#1}{\includegraphics[width=#2]{#1}}%
+  {\IfFileExists{figures/#1}{\includegraphics[width=#2]{#1}}{\pending{#1}}}}
+
+\title{Multi-Label ECG Diagnosis with a CNN-Transformer:\\Does Self-Attention Help on PTB-XL?}
+
+\author{%
+  Alexander Voidoc \\
+  University of Toronto Mississauga\\
+  Mississauga, ON L5L 1C6 \\
+  \texttt{alex.voidoc@mail.utoronto.ca} \\
+  \And
+  Sahaj Malavia \\ % UTORid: malavias
+  University of Toronto Mississauga\\
+  Mississauga, ON L5L 1C6 \\
+  \texttt{sahaj.malavia@mail.utoronto.ca} \\
+  \AND
+  Lav Ramnani \\ % UTORid: ramnanil
+  University of Toronto Mississauga\\
+  Mississauga, ON L5L 1C6 \\
+  \texttt{lav.ramnani@mail.utoronto.ca} \\
+  \And
+  Esha Pakalapati \\ % UTORid: pakalap1
+  University of Toronto Mississauga\\
+  Mississauga, ON L5L 1C6 \\
+  \texttt{esha.pakalapati@mail.utoronto.ca} \\
+}
+
+
+\begin{document}
+
+
+\maketitle
+
+
+\begin{abstract}
+  An electrocardiogram (ECG) is one of the most common tests for heart disease, but reading many ECGs takes scarce expert time. Because one recording can show several conditions, we built a multi-label classifier for the five diagnostic superclasses of the PTB-XL dataset: normal ECG, myocardial infarction, ST/T change, conduction disturbance and hypertrophy. Our model, Offbeat, passes raw 12-lead recordings of 2.5 to 10\,s through a one-dimensional convolutional neural network (CNN) and a four-layer Transformer encoder, with one sigmoid output per superclass. We compared it with four baselines: a class-prevalence predictor, logistic regression on waveform features, and two models that replace the Transformer with average pooling or a bidirectional long short-term memory network. All models were tuned on the validation fold, and the neural models were trained with three seeds. On the patient-disjoint test fold, Offbeat reached a macro-averaged area under the receiver operating characteristic curve (macro-AUROC) of \GenOffbeatAUROC{}~$\pm$~\GenOffbeatAUROCStd. This is close to published benchmarks and far above logistic regression (\GenLogisticAUROC). However, the pooled CNN reached \GenCNNAUROC, and Offbeat's advantage of \GenDiffCNN{} was within test-sample uncertainty (95\% interval \GenDiffCNNLow{} to \GenDiffCNNHigh). With less training data, the CNN was better. Random cropping was the only augmentation with a measurable effect, and shorter 2.5\,s inputs cost little. Performance was lowest for hypertrophy, older patients, records labelled female and noisy recordings.
+\end{abstract}
+
+
+\section{Introduction}
+\label{sec:intro}
+Heart disease is the leading cause of death worldwide, and the electrocardiogram (ECG) is often the first test used to detect it. An estimated 19.8 million people died from cardiovascular diseases in 2022, about one in three deaths globally~\cite{who2025cvd}. An ECG measures the heart's electrical activity with 10 electrodes on the skin, which produce 12 leads. Reading ECGs takes expertise and time. A model that reliably flags abnormal recordings could help clinicians decide which ones to read first.
+
+Because a single ECG can indicate multiple conditions, we built a multi-label classifier. We used PTB-XL, a public dataset of 21,799 ten-second 12-lead ECGs from 18,869 patients, labeled by cardiologists~\citep{ptb-xl}. Its diagnostic labels are grouped into five superclasses: normal ECG (NORM), myocardial infarction (MI), ST/T change (STTC), conduction disturbance (CD) and hypertrophy (HYP). The input to our model is a sequence $x_1, \dots, x_T$, where each $x_t \in \mathbb{R}^{12}$ holds the voltages (in millivolts) of the 12 leads at time step $t$, sampled at 100\,Hz. A ten-second recording gives $T = 1{,}000$, and the model also accepts shorter crops ($250 \leq T \leq 1{,}000$). The output is a vector $y \in [0, 1]^5$ of independent probabilities, one per diagnostic superclass. The target is a multi-hot vector $t \in \{0, 1\}^5$, because a recording can have several labels. Each output has its own sigmoid, and we train with the weighted binary cross-entropy
+\begin{equation}
+    \mathcal{L}(y, t) = -\frac{1}{5}\sum^5_{k=1} \big [
+    w_k t_k \log y_k + (1 - t_k) \log (1 - y_k) \big ],
+    \label{eq:loss}
+\end{equation}
+where the scalar weight $w_k$ up-weights the rarer positive classes $k$. We set $w_k$ to the ratio of negative to positive training records for class $k$.
+
+A deep learning approach is reasonable for this problem. Identifying diagnostic superclasses relies on how waveform shapes relate across beats and leads. Hand-written rules are difficult to design for this variation, whereas deep networks can match or exceed physicians~\citep{hannun2019, ribeiro2020}. Heartbeats repeat a local shape, which suits convolutions, and a Transformer encoder can relate different beats to one another. PTB-XL also provides 17,084 labeled training recordings, enough to train a model with under one million parameters from scratch.
+
+We tested whether self-attention adds value over simpler sequence models. Our model, Offbeat, is a one-dimensional convolutional neural network (CNN) followed by a Transformer encoder, with 939,461 parameters. We trained it on raw, variable-length recordings and compared it with four baselines. To make the comparison fair, the neural baselines share its CNN front end, and every model received the same tuning budget on the validation fold. We trained each neural model with three seeds and compared all models on the same test patients. We also studied each class, input length, patient group, augmentation and training-set size, and inspected attention maps. Offbeat performed well, but its advantage over a simpler CNN with average pooling was within test-sample uncertainty. This suggests that, at this data scale, most of the useful information is local beat shape, which convolutions already capture.
+
+\section{Background and Related Work}
+A 12-lead ECG views the same electrical activity of the heart from 12 directions. Ten electrodes on the limbs and chest are combined into six limb leads (I, II, III, aVR, aVL, aVF) and six chest leads (V1--V6)~\citep{kligfield2007}. Each normal heartbeat shows a P wave as the atria (upper chambers) are activated, a QRS complex as the ventricles (lower chambers) are activated, and a T wave as the ventricles recover~\citep{yanowitz_ecg}. PTB-XL groups its diagnostic labels into five superclasses~\citep{ptb-xl}. NORM means the ECG shows no abnormality. MI is the death of heart muscle caused by a long-lasting lack of blood flow~\citep{thygesen2018}. STTC covers changes in the ST segment and T wave, the part of each beat where the ventricles recover. CD means the heart's electrical signal is delayed, blocked, or takes an extra path. HYP means the heart's chambers are enlarged or their walls are thickened~\citep{yanowitz_ecg}.
+
+We measure performance with AUROC, macro-AUROC and the F1 score. The area under the receiver operating characteristic curve (AUROC) of a class is the probability that the model gives a higher score to a random ECG with the condition than to one without it~\citep{hanley1982}. A value of 0.5 means chance. Our main metric, macro-AUROC, averages the five class AUROCs without weighting, so rare classes count as much as common ones~\citep{sklearn_rocauc}. The F1 score needs a threshold that turns each probability into a yes-or-no decision. Precision $P$ is the fraction of flagged ECGs that truly have the condition, recall $R$ (sensitivity) is the fraction of ECGs with the condition that are flagged, and $F_1 = 2PR/(P+R)$. Specificity is the fraction of ECGs without the condition left unflagged~\citep{sokolova2009}.
+
+Deep networks have reached physician-level ECG classification. A network trained on 91,232 single-lead ECGs beat the average cardiologist's F1 score on 12 rhythm classes (0.837 versus 0.780)~\citep{hannun2019}. Another, trained on over two million 12-lead exams, outperformed cardiology residents on six abnormalities~\citep{ribeiro2020}. On PTB-XL, \citet{strodthoff2021} benchmarked many models. CNNs based on ResNet~\citep{he2016} and Inception~\citep{fawaz2020} performed best, with about 0.93 macro-AUROC on the five superclasses.
+
+CNNs paired with Transformer encoders have performed well on 12-lead ECGs. \citet{natarajan2020} fed convolutional features into a Transformer encoder~\citep{vaswani2017}, added hand-crafted ECG features, and won the 2020 PhysioNet/Computing in Cardiology Challenge on 27 abnormalities. \citet{ayano2022} review interpretable ECG classifiers and argue that black-box predictions limit clinical trust. Our design follows \citet{natarajan2020} without hand-crafted features. Unlike these works, we hold the CNN front end fixed across models, so we can measure what the sequence model adds. Following \citet{ayano2022}, we also inspect attention maps and report results by patient group.
+
+\section{Data}
+We used version 1.0.3 of PTB-XL~\citep{ptb-xl, ptbxl_physionet}, introduced in Section~\ref{sec:intro}. The recordings were made with Schiller AG devices between 1989 and 1996, and the dataset is released under a Creative Commons Attribution 4.0 license. We used the 100\,Hz version, in which each record is a $1{,}000 \times 12$ array in millivolts. Each record's metadata contains age, sex, signal-quality flags, a recommended fold, and diagnostic statements coded in the SCP-ECG standard for ECG reports.
+
+\subsection{Cleaning and Formatting}
+We prepared the data in five steps using NumPy~\citep{harris2020}, the wfdb package and PyTorch~\citep{paszke2019}:
+\begin{enumerate}
+    \item Map every statement in a record's \texttt{scp\_codes} that \texttt{scp\_statements.csv} marks as diagnostic to its superclass, regardless of its likelihood value, as in \citet{strodthoff2021}. This gives the multi-hot target $t\in \{0,1\}^5$.
+    \item Drop the 411 records without a diagnostic statement, leaving 21,388 records (18,617 patients).
+    \item Split by the \texttt{strat\_fold} column. Folds 1--8 are used for training (17,084 records from 14,823 patients), fold 9 for validation (2,146 from 1,917) and fold 10 for testing (2,158 from 1,877). Each patient's records sit in one fold, so no patient appears in two splits.
+    \item Load each 100\,Hz signal and order the leads by name. Standardize each lead to zero mean and unit variance using statistics from the training records only.
+    \item During training only, augment each batch. Crop a random window of 2.5--10\,s (one length per batch in 0.1\,s steps, with a random start per record). Scale amplitudes by a factor from $\mathcal{U}(0.9, 1.1)$ and add Gaussian noise with a standard deviation drawn from $\mathcal{U}(0, 0.05)$\,mV. Finally, add a slow 0.1--0.5\,Hz sinusoid with an amplitude from $\mathcal{U}(0, 0.3)$\,mV and a random phase per lead, which imitates baseline wander. Evaluation uses complete 10\,s recordings, and central 2.5\,s and 5\,s crops for the input-length experiment.
+\end{enumerate}
+
+\subsection{Exploratory Analysis}
+The classes are imbalanced and overlapping (Figure~\ref{fig:stats}). Their differences are also subtle: an abnormality can be clear in one lead, such as V2, and nearly invisible in another, such as lead II (see the test records in Figure~\ref{fig:attention}). Four findings shaped our design:
+\begin{itemize}
+    \item \emph{Multi-labelling and imbalance.} 24.1\% of records carry two or more classes, most often MI with CD (1,794 records). HYP is the rarest class, with 12\% of training records, and only 20\% of HYP records carry HYP alone. This motivated the weights $w_k$ in Eq.~\eqref{eq:loss} (1.25, 2.90, 3.08, 3.37 and 7.06 for NORM, MI, STTC, CD and HYP) and the use of macro-AUROC.
+    \item \emph{Age and sex differ by class.} The median age is 54 for NORM and 67 for every disease class. Men make up 46\% of NORM records but 62\% of MI records. To detect age and sex shortcuts, we report AUROC by age and sex.
+    \item \emph{Noise is common.} 23.0\% of records carry a noise or electrode flag. This motivated noise augmentation and a comparison of flagged and clean recordings.
+    \item \emph{Repeated patients and label quality.} 2,032 patients have more than one record, hence the patient-level split. About a third (30.6\%) of reports began as automatic interpretations, but a cardiologist checked all validation and test records (and 68\% of training records). Ages above 89 are stored as 300 and were excluded from age statistics.
+\end{itemize}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\linewidth]{fig_label_stats.pdf}
+  \caption{Class overlap in PTB-XL. (a) Records per class. The dark part counts records with only that class, and the light part those that also carry another class. (b) Records labeled with both the row and the column class. MI with CD and STTC with HYP are the most common pairs.}
+  \label{fig:stats}
+\end{figure}
+
+
+\section{Model Architecture}
+\label{sec:model}
+
+Offbeat is a one-dimensional CNN front end followed by a Transformer encoder, with 939,461 parameters.
+Figure~\ref{fig:arch} shows the forward pass for an input $X \in \mathbb{R}^{12 \times T}$:
+\begin{enumerate}
+  \item \emph{CNN front end} (129,216 parameters). Three blocks of 1D convolution, batch normalization~\citep{ioffe2015} and ReLU use kernel sizes (7, 5, 5), stride 2 and (64, 128, 128) channels. They turn $X$ into $\lceil T/8 \rceil$ tokens of dimension 128. Each token sees 31 input samples (0.31\,s, enough for a QRS complex), and neighbouring tokens are 80\,ms apart.
+  \item \emph{Token sequence} (16,256 parameters). A learned summary token, \texttt{[CLS]}~\citep{devlin2019}, is prepended. Learned positional embeddings (up to 126 positions) encode each token's position in time.
+  \item \emph{Transformer encoder} (793,088 parameters). Four encoder layers~\citep{vaswani2017} with 4-head self-attention and model width 128 update every token using all others. Each layer also has a feed-forward network of width 512 with Gaussian error linear units (GELU)~\citep{hendrycks2016}. Both sub-layers are pre-normalized: layer normalization~\citep{ba2016} is applied to the sub-layer's input, and the output is added back to that input. This order trains more stably than normalizing after the addition~\citep{xiong2020}.
+  \item \emph{Output head} (901 parameters). The final \texttt{[CLS]} vector passes through layer normalization and a linear layer ($128 \rightarrow 5$), and a sigmoid gives $y \in [0,1]^5$.
+\end{enumerate}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[
+      font=\small,
+      box/.style={draw, rounded corners=2pt, align=center, text width=2.65cm, minimum height=1.5cm, inner sep=2pt},
+      main/.style={box, fill=blue!7, draw=blue!55!black, line width=0.8pt},
+      sub/.style={draw, rounded corners=2pt, align=center, text width=2.65cm, minimum height=0.85cm, inner sep=2pt},
+      arr/.style={-{Stealth[length=2mm]}, thick}
+    ]
+    \node[box]  (in)   at (1.62,0)  {\textbf{Input}\\12-lead ECG\\$X \in \mathbb{R}^{12 \times T}$\\$T = 250$ to $1000$};
+    \node[box]  (cnn)  at (5.17,0)  {\textbf{CNN front-end}\\3 blocks: Conv1d, BatchNorm, ReLU (stride 2)\\out: $T/8$ tokens\\of size 128};
+    \node[main] (enc)  at (8.72,0)  {\textbf{Transformer encoder}\\prepend \texttt{[CLS]}, add positions; 4 layers, 4 heads};
+    \node[box]  (head) at (12.27,0) {\textbf{Output head}\\\texttt{[CLS]} vector, LayerNorm, Linear, sigmoid\\$y \in [0,1]^5$};
+    \draw[arr] (in) -- (cnn);
+    \draw[arr] (cnn) -- (enc);
+    \draw[arr] (enc) -- (head);
+
+    \node[sub] (mhsa) at (1.62,-2.1)  {LayerNorm, then\\4-head self-attention};
+    \node[sub] (an1)  at (5.17,-2.1)  {Add\\(residual)};
+    \node[sub] (ffn)  at (8.72,-2.1)  {LayerNorm, then feed-forward\\$128 \rightarrow 512 \rightarrow 128$};
+    \node[sub] (an2)  at (12.27,-2.1) {Add\\(residual)};
+    \draw[arr] (mhsa) -- (an1);
+    \draw[arr] (an1) -- (ffn);
+    \draw[arr] (ffn) -- (an2);
+    \node[draw, dashed, rounded corners=3pt, fit=(mhsa)(an2), inner sep=5pt] (layer) {};
+    \node[anchor=south west, inner sep=1pt] at (layer.north west) {\textbf{One encoder layer} (repeated 4 times)};
+    \draw[dashed, thick, blue!55!black] (enc.south) -- (enc.south |- layer.north);
+  \end{tikzpicture}
+  \caption{Architecture of Offbeat. Top: three convolution blocks turn $T$ samples into $T/8$ tokens, a Transformer encoder relates them, and the \texttt{[CLS]} output gives five class probabilities. Bottom: one of the four encoder layers. Each sub-layer's output is added back to its input. The neural baselines replace the Transformer with average pooling or a BiLSTM.}
+  \label{fig:arch}
+\end{figure}
+
+Each component addresses a property of the data. Diagnostic features such as QRS width, Q waves (an early downward deflection of the QRS complex) and ST elevation are local and can occur anywhere. Convolutions share weights across time, so they extract these features efficiently, and downsampling by 8 cuts the quadratic cost of self-attention by a factor of 64. Self-attention then connects any two beats in one step, whereas a recurrent network must carry information through up to 125 steps. No component depends on a fixed input length.
+
+We compared Offbeat with four baselines of increasing power.
+\begin{itemize}
+    \item A predictor that outputs each class's training prevalence (the 0.5 macro-AUROC floor).
+    \item Logistic regression~\citep{pedregosa2011} with one $\ell_2$-regularized model per class, on 84 standardized features: the per-lead mean, standard deviation, peak-to-peak range and log power in the 0.5--4, 4--8, 8--15 and 15--40\,Hz bands.
+    \item Average pooling over the CNN tokens, then a linear layer (129,861 parameters).
+    \item A two-layer bidirectional long short-term memory network (BiLSTM)~\citep{hochreiter1997} with 128 units per direction and dropout 0.1 between its layers, then a linear layer (789,957 parameters).
+\end{itemize}
+The last two baselines share Offbeat's front end, so their differences isolate the sequence model.
+
+We trained all neural models with the same procedure. We minimized Eq.~\eqref{eq:loss} with AdamW~\citep{loshchilov2019}, using weight decay $10^{-2}$ and batch size 64. The learning rate warmed up linearly over one epoch and then followed a cosine decay. Training ran for at most 50 epochs and stopped after 5 epochs without improvement in validation macro-AUROC, keeping the best checkpoint. All choices used the validation fold only. A random search tested 12 of the 36 combinations of learning rate ($\{3 \cdot 10^{-4}, 10^{-3}, 3 \cdot 10^{-3}\}$), encoder layers ($\{2, 4\}$), model width ($\{64, 128\}$) and dropout ($\{0, 0.1, 0.3\}$), including our proposed default ($10^{-3}$, 4, 128, 0.1). It selected a learning rate of $3 \cdot 10^{-3}$, 4 layers, width 128 and no dropout (validation macro-AUROC 0.935). The 12 configurations ranged from 0.927 to 0.935, and the default ranked sixth with 0.931. The neural baselines received the same three learning rates and selected $10^{-3}$ (CNN) and $3 \cdot 10^{-4}$ (BiLSTM). Logistic regression selected its regularization strength $C = 10$ from $\{0.01, 0.1, 1, 10\}$. We trained each selected neural model with three seeds. Each class's decision threshold maximizes F1 on the validation fold. We used PyTorch 2.15 on an Apple M2 Pro GPU, and one Offbeat run took about 7 minutes.
+
+
+\section{Results}
+\label{sec:results}
+
+Offbeat performed well, but only marginally better than the pooled CNN. Table~\ref{tab:main} compares all models on the test fold. Offbeat reached \GenOffbeatAUROC{}~$\pm$~\GenOffbeatAUROCStd{} macro-AUROC (mean $\pm$ standard deviation over three seeds). This is close to the roughly 0.93 of the strongest models on this task~\citep{strodthoff2021} and far above logistic regression (\GenLogisticAUROC). The pooled CNN (\GenCNNAUROC) and the CNN-BiLSTM (\GenBiLSTMAUROC) were close behind. To separate real differences from the luck of which patients are in the test fold, we resampled the test patients 1,000 times, keeping each patient's records together~\citep{efron1993}. On each resample, we compared the models' seed-averaged macro-AUROC. Offbeat exceeded the CNN by \GenDiffCNN{} (95\% interval \GenDiffCNNLow{} to \GenDiffCNNHigh), an interval that includes zero. It exceeded the BiLSTM by \GenDiffBiLSTM{} (95\% interval \GenDiffBiLSTMLow{} to \GenDiffBiLSTMHigh). Offbeat also had the highest macro average precision (AP), which summarizes each class's precision-recall curve, and the highest exact-match rate, the fraction of recordings with all five labels correct. Its macro-F1 equalled the CNN's.
+
+\GenMainTable
+
+Training converged smoothly (Figure~\ref{fig:training}). Offbeat peaked at epochs 40--41 in all three seeds, while the CNN peaked sooner (epochs 17--29). Offbeat's mean validation macro-AUROC (0.933) was 0.007 higher than its test value, as expected after choosing the best of 12 configurations on the validation fold. Its seed-to-seed spread on the test fold (0.922 to 0.929) was as large as the differences between models.
+
+\begin{figure}[t]
+  \centering
+  \genfigure{training.png}{\linewidth}
+  \caption{Training curves. (a) Offbeat's training and validation loss for three seeds. Validation loss levels off after about 30 epochs while training loss keeps falling, and circles mark the selected epochs. (b) Validation macro-AUROC per epoch. All three neural models reach similar values.}
+  \label{fig:training}
+\end{figure}
+
+Hypertrophy was the hardest class. Table~\ref{tab:class} shows that NORM was the easiest class and HYP the hardest, with the lowest AUROC, AP and F1. At its validation-tuned threshold, Offbeat detected 63\% of HYP records. MI showed the largest gap between the sequence models, with an AUROC of 0.929 for Offbeat, 0.923 for the CNN and 0.916 for the BiLSTM. For CD, the CNN was slightly ahead (0.922 versus 0.918). Both gaps are within about one seed standard deviation.
+
+\GenClassTable
+
+Shorter inputs cost little. We kept the same weights and thresholds and scored central crops of the test recordings. Offbeat's macro-AUROC fell from 0.926 on 10\,s recordings to 0.924 on 5\,s crops and 0.921 on 2.5\,s crops. The CNN lost slightly more (0.925 to 0.918) and the BiLSTM less (0.923 to 0.921).
+
+Performance was lower for older patients, women and noisy recordings. Table~\ref{tab:groups} reports test macro-AUROC by recorded sex, age and signal quality. All three neural models scored about 0.018 lower for records labelled female than for records labelled male. Their scores also declined with age, and they were about 0.013 lower on recordings with a noise flag. The under-18 group has only 13 test records, too few for a reliable estimate.
+
+\GenGroupTable
+
+Random cropping was the only augmentation that mattered. We retrained Offbeat with one augmentation removed at a time, using one seed (Figure~\ref{fig:experiments}b). Without random cropping, test macro-AUROC fell by 0.009, from 0.927 to 0.918. Without any augmentation, it fell by 0.013, to 0.914. Both drops are more than twice the seed-to-seed standard deviation, and both runs peaked early (epochs 13--14 instead of 41), which suggests faster overfitting. Removing scaling, noise or baseline wander changed test macro-AUROC by less than 0.002, which is within seed variation.
+
+With less training data, the pooled CNN was better. We also trained Offbeat and the CNN on 10, 25 and 50\% of the training patients, using one seed (Figure~\ref{fig:experiments}a). On 10\% and 25\%, the CNN reached 0.893 and 0.910, against Offbeat's 0.879 and 0.884. The two models matched from 50\% onward.
+
+\begin{figure}[t]
+  \centering
+  \genfigure{experiments.png}{\linewidth}
+  \caption{(a) Test macro-AUROC when Offbeat and the pooled CNN train on part of the training patients. The CNN is better with 10\% and 25\%, and the two match from 50\%. (b) Change in Offbeat's test macro-AUROC when augmentations are removed. Only removing random cropping, or all augmentations, falls outside the grey band of $\pm 1$ standard deviation across seeds. Both panels use one seed.}
+  \label{fig:experiments}
+\end{figure}
+
+Individual recordings show how Offbeat behaves in practice. We examined the test recordings with the smallest identifiers that the first seed labelled correctly and incorrectly. Recording 9 is a normal ECG. It scored 0.956 for NORM and stayed far below the threshold for every other class. Recording 38 is also annotated NORM, but Offbeat also flagged CD with a score of 0.667, just above the CD threshold of 0.658. Its original report notes that the QRS axis was difficult to determine, a borderline feature that a conduction-disturbance detector may pick up. Figure~\ref{fig:attention} shows attention rollout~\citep{abnar2020} for confidently detected MI, CD and HYP test records. Attention rollout combines the attention weights of all layers to estimate how much each token contributes to the \texttt{[CLS]} summary. Several of the most-weighted tokens fall on or just after QRS complexes. However, similar-looking beats received very different weights, so the maps show where the model looks but do not explain its decisions. The extra STTC label on the hypertrophy record (ECG 5911) reflects how often these classes co-occur.
+
+\begin{figure}[t]
+  \centering
+  \genfigure{attention_compact.png}{\linewidth}
+  \caption{Attention rollout from the \texttt{[CLS]} token for the highest-scoring single-label MI, CD and HYP test records (first seed), drawn over leads II and V2. Darker shading marks tokens that contribute more. A few tokens per record receive most of the weight. Titles give the reference and predicted labels.}
+  \label{fig:attention}
+\end{figure}
+
+
+\section{Discussion}
+\label{sec:discussion}
+
+The convolutional front end carries most of the predictive information. The three neural models differ only after the shared front end, yet they finished within 0.003 macro-AUROC of each other. A likely reason is that the superclass labels depend mostly on local beat shape, such as QRS width, Q waves, ST deviation and voltage. A 0.31\,s receptive field captures these features, and a 10\,s recording repeats the same beat 10 or more times, so averaging already summarizes them well. Relating distant beats matters mainly for rhythm problems, which are not diagnostic superclasses in PTB-XL. With 17,084 training records, a Transformer also has little data to learn relationships that a pooled CNN cannot express, and it took five times as long to train.
+
+The model performs reasonably given the difficulty of the task. Offbeat's 0.926 macro-AUROC is close to the roughly 0.93 of the best models of \citet{strodthoff2021} on the same folds. It is also 0.14 above a linear model on summary statistics, so the waveform shape carries the diagnosis, not just the overall amplitude and frequency content. The errors concentrate where the labels are hardest. HYP is the rarest class and co-occurs with another class in 80\% of its records. It also relies on voltage criteria that vary with age, sex and body size. The exact-match rate near 0.6 reflects that one wrong label out of five counts as a failure, as in recording 38, where the error was a borderline score.
+
+Subgroup gaps reflect case mix as much as model behaviour. Older patients have more co-occurring conditions, and ECG criteria differ by sex. However, the mix of conditions also differs between groups (men make up 62\% of MI records), so these comparisons are descriptive.
+
+\section{Limitations}
+\label{sec:limitations}
+The evidence comes from one dataset, one device family and one test fold. PTB-XL was recorded with one German device family in 1989--1996, so performance on other hardware and populations is unknown. Children are also nearly absent (13 test records). Within PTB-XL, the model is weakest on hypertrophy, older patients and noisy recordings, where classes overlap most and labels are least certain. We also used one test fold, one seed for the augmentation and training-set-size experiments, and central crops only. The superclass labels are coarse, and the model's scores are not calibrated probabilities. Natural extensions are external validation, the 500\,Hz signals, finer diagnostic labels, calibration, and pretraining on larger unlabeled ECG collections, which may favour a Transformer.
+
+\section{Ethical Considerations}
+The data was collected for clinical care, not for machine learning, and its gaps affect some patients more than others. PTB-XL is de-identified, but patients recorded in 1989--1996 could not have consented to training models like ours. About a third of the reports began as machine interpretations, so the model may learn to reproduce their errors. The model may also perform worse for children, other populations and other hardware, and it already shows lower AUROC for older patients and for records labelled female. Ignoring such gaps in deployment could widen disparities in care.
+
+Errors have different costs for different people. For patients, a missed MI could delay urgent treatment, while a false alarm could cause anxiety, extra tests and cost. Our thresholds maximize F1, which is not the right trade-off for every setting: at these thresholds, Offbeat missed 27\% of MI records. For clinicians, confident predictions could lead to over-reliance on automatic interpretations~\citep{schlapfer2017}. The model should therefore support expert reading, not replace it.
+
+\section{Conclusion}
+Offbeat, a CNN-Transformer for variable-length 12-lead ECGs, reached \GenOffbeatAUROC{} test macro-AUROC on the five PTB-XL superclasses. This is close to published benchmarks, and the model stayed accurate on inputs as short as 2.5\,s. However, a pooled CNN with the same front end performed as well within test-sample uncertainty and learned more from small training sets. At this data scale, the convolutional front end carries most of the value. Larger or pretrained datasets are the most promising route to gains from self-attention.
+
+\newpage
+\small
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}
