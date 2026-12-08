@@ -323,12 +323,12 @@ Offbeat is a research classifier for historical ECG annotations. Using it for au
 
 Alexander Voidoc, Sahaj Malavia, Lav Ramnani and Esha Pakalapati (University of Toronto Mississauga). The work was divided by pipeline stage, as planned in the [proposal](report/proposal.pdf):
 
-| Member | Stage | Responsibilities |
-|---|---|---|
-| Sahaj Malavia | Data | Label mapping, split checks, normalization, data loading, exploratory analysis and figures, logistic-regression features, final rerun |
-| Alexander Voidoc | Evaluation | Repository, metrics, run logging, prevalence, logistic-regression and CNN-pooling baselines, three-seed results, error analysis by class, age, sex and noise |
-| Lav Ramnani | Model | CNN-Transformer and CNN-BiLSTM, training loop, hyperparameter tuning, training curves, input-length experiment |
-| Esha Pakalapati | Experiments | Augmentation, ablations, attention maps, ethics and justification write-up, README |
+| Member | UofT email | Stage | Responsibilities |
+|---|---|---|---|
+| Sahaj Malavia | sahaj.malavia@mail.utoronto.ca | Data | Label mapping, split checks, normalization, data loading, exploratory analysis and figures, logistic-regression features, final rerun |
+| Alexander Voidoc | alex.voidoc@mail.utoronto.ca | Evaluation | Repository, metrics, run logging, prevalence, logistic-regression and CNN-pooling baselines, three-seed results, error analysis by class, age, sex and noise |
+| Lav Ramnani | lav.ramnani@mail.utoronto.ca | Model | CNN-Transformer and CNN-BiLSTM, training loop, hyperparameter tuning, training curves, input-length experiment |
+| Esha Pakalapati | esha.pakalapati@mail.utoronto.ca | Experiments | Augmentation, ablations, attention maps, ethics and justification write-up, README |
 
 Each member also wrote the report sections for their stage.
 
